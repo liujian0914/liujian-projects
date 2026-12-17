@@ -69,15 +69,16 @@ PY
 echo "[7/7] 对齐 + 签名"
 "$BT/zipalign.exe" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 
-KS="$WORK/debug.keystore"
-"$JDK/bin/keytool.exe" -genkeypair -keystore "$KS" -alias androiddebugkey \
-  -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-  -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+KS="$SRC/android/debug.keystore"
+if [ ! -f "$KS" ]; then
+  "$JDK/bin/keytool.exe" -genkeypair -keystore "$KS" -alias androiddebugkey \
+    -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+fi
 
 cmd //c "D:\\AndroidBuild\\sdk\\build-tools\\34.0.0\\apksigner.bat sign --ks $(cygpath -w "$KS") --ks-pass pass:android --key-pass pass:android --v1-signing-enabled true --v2-signing-enabled true --out $(cygpath -w "$WORK\\signed.apk") $(cygpath -w "$WORK\\aligned.apk")"
 
 cp "$WORK/signed.apk" "$SRC/题库系统.apk"
-cp "$KS" "$SRC/android/debug.keystore"
 
 echo ""
 echo "=== 完成 ==="

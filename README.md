@@ -6,7 +6,7 @@
 |---|---|---|---|
 | [SteamFast](./SteamFast) · 蒸汽快线 | Windows 上的 Steam / GitHub 网络加速小工具（hosts 优选 IP + 真实 HTTPS 校验） | 3.0.0 | 2026-10-19 |
 | [competition-forge](./competition-forge) · 竞赛工坊 | 中文竞赛全流程 AI 技能包：多赛道（大创/大挑）、Word 结构手术、答辩 PPT 编排、AI 生图、顶刊科研绘图、去 AI 味检测 | 2.0.0 | 2026-10-30 |
-| [tiku-system](./tiku-system) · 题库系统 | 离线刷题工具：Windows exe + 安卓 APK，多题库、做题记录、题型分组、严格格式校验与 AI 转换提示词 | 1.1.0 | 2026-11-24 |
+| [tiku-system](./tiku-system) · 题库系统 | 离线刷题工具：Windows exe + 安卓 APK，多题库、做题记录、题型分组、严格格式校验与 AI 转换提示词 | 1.2.0 | 2026-12-16 |
 
 ## competition-forge 速览
 
@@ -39,9 +39,12 @@
 
 - 一份 `index.html` 走天下：双击 exe 起本地服务，或直接装 APK，离线可用
 - 做题记录严格校验：format / version / bankId / 题号 / 字段类型任一不对，整份拒收，本机数据一个字不改
-- 总览与目录按题型分组（单选 / 多选 / 不定项 / 判断），快速定位
+- 总览与目录按题型分组（单选 / 多选 / 不定项 / 判断），跨章节练习先按章分段再分题型
+- 做题页可自己修改本题答案：按题型校验选项数量，写回题库并同步改判该题历史记录
+- 题库首页可导出当前题库，把改过的答案带到其他设备
+- 安卓系统返回键逐级返回：弹层 → 答题页 → 题库首页 → 题库列表 → 才退出
 - 自带 AI 转换提示词：源文档发给 AI，回复存成 `.qbank.json` 直接导入；带代码围栏也能自动剥掉
-- 内嵌 110+ 项端到端断言与交付审计脚本，改完跑一遍就知道有没有坏
+- 内嵌 150 项端到端断言与交付审计脚本，改完跑一遍就知道有没有坏
 
 成品：[`tiku-system/题库系统.exe`](./tiku-system/题库系统.exe) ／ [`tiku-system/题库系统.apk`](./tiku-system/题库系统.apk)
 说明：[`tiku-system/使用说明.txt`](./tiku-system/使用说明.txt) ／ 规范：[`tiku-system/spec/题库格式规范与AI提示词.md`](./tiku-system/spec/题库格式规范与AI提示词.md)
@@ -59,6 +62,16 @@
 - `competition-forge/` 独立的 AI 技能包（`SKILL.md` + `competitions/` 赛道档案 + `ppt/` PPT 编排 + `figures/` 绘图能力 + `scripts/` + `references/` + `templates/`），自带 MIT 许可证
 
 ## 更新历史
+
+### 2026-12-16（v1.2.0）
+
+- tiku-system：内置题库校正 4 处答案（ch4-multi-10 ABCD / ch5-multi-7 ABC / ch5-multi-2 ABD / ch4-single-4 D），
+  并对已作答记录按新答案改判
+- 新增「修改本题答案」：按题型校验选项数、写回题库、重判该题历史；新增「导出当前题库」把改过的答案带走
+- 修复跨章节目录层级：先按章分段、段内再按题型分组；修复题库首页顶部残留版本号
+- 安卓系统返回键改为逐级返回，不再一按就退出（桥接 `window.__appBack()`）
+- 构建脚本改为复用固定 debug.keystore，避免每次打包换签名导致无法覆盖安装；APK versionName 1.2.0 / versionCode 12
+- 端到端断言扩到 150 项全部通过，安卓模拟器实测返回、改答案、目录层级，150 次 monkey 无崩溃
 
 ### 2026-11-24（v1.1.0）
 

@@ -502,6 +502,41 @@ function blankRec(){
 function getRec(id){ return state.q[id] || null; }
 function recAcc(r){ return (r && r.attempts) ? Math.round(r.correct / r.attempts * 10000)/10000 : 0; }
 
+/* 题目答案被修改后，按新答案重算这道题的已有记录（历史明细同步改判）。 */
+function regradeRec(q){
+  var r = state.q[q.id];
+  if(!r) return null;
+  var ans = q.answer.slice();
+  var oldH = r.h || [];
+  var oldOk = 0;
+  oldH.forEach(function(x){ if(x.ok) oldOk++; });
+  var h = oldH.map(function(x){
+    var p = (x.p || []).slice().sort();
+    var ok = p.length > 0 && sameSet(p, ans);
+    return { t: x.t || 0, at: x.at || "", p: p, ok: ok ? 1 : 0, a: ans.join("") };
+  });
+  var att = Math.max(r.attempts || 0, h.length);
+  // 明细只保留最近 50 条；更早的作答无法逐条重判，按原正确比例折算保留
+  var hidden = Math.max(0, att - h.length);
+  var hiddenOk = Math.max(0, Math.min(hidden, (r.correct || 0) - oldOk));
+  var cor = hiddenOk;
+  h.forEach(function(x){ if(x.ok) cor++; });
+  var wo = {};
+  h.forEach(function(x){
+    if(!x.ok){
+      x.p.forEach(function(k){ if(ans.indexOf(k) < 0) wo[k] = (wo[k] || 0) + 1; });
+    }
+  });
+  var patch = {
+    attempts: att, correct: cor, wrong: att - cor, h: h, wo: wo
+  };
+  if(h.length){
+    patch.lastPicked = h[h.length-1].p.slice();
+    patch.lastCorrect = h[h.length-1].ok;
+  }
+  return setRec(q.id, patch);
+}
+
 function setRec(id, patch){
   var r = state.q[id] || blankRec();
   for(var k in patch){ if(Object.prototype.hasOwnProperty.call(patch,k)) r[k] = patch[k]; }
@@ -738,18 +773,30 @@ function show(v){
   if(v === "vBanks") renderBanks();
 }
 
-function goBack(){
-  flushNote();
+/* 返回上一级：先关弹层，再 答题/总览/自检 → 题库首页 → 题库列表。
+   返回 false 表示已在最顶层（安卓端此时才允许退出 App）。 */
+function appBack(){
+  var sheets = document.querySelectorAll(".sheet");
+  if(sheets.length){ sheets[sheets.length-1].remove(); return true; }
   if(view === "vQuiz" || view === "vCheck" || view === "vOverview"){
+    flushNote();
     show("vHome");
-    $("#hdTitle").textContent = (BANK.meta && BANK.meta.title) || "题库";
+    $("#hdTitle").textContent = (BANK && BANK.meta && BANK.meta.title) || "题库";
     refreshHomeStats();
-  } else {
+    return true;
+  }
+  if(view === "vHome"){
+    flushNote();
     curId = "";
     // 不清 K_CUR：保留"上次在哪个题库"，下次打开软件还能回到那一题
     show("vBanks");
+    return true;
   }
+  return false;
 }
+window.__appBack = appBack;
+
+function goBack(){ appBack(); }
 
 function startQuiz(list, mode, title){
   if(!list.length){ alert("这一组没有题目。"); return; }
@@ -761,6 +808,7 @@ function startQuiz(list, mode, title){
 function renderQ(){
   var q = cur.list[cur.i];
   if(!q) return;
+  $("#vQuiz").setAttribute("data-qid", q.id);
   var r = getRec(q.id) || blankRec();
   var sv = sOf(q.id);
   var locked = sv.answered;
@@ -942,21 +990,105 @@ function onNoteInput(){
   }, 500);
 }
 
-function openSheet(){
-  var html = '<h3>' + esc(cur.title) + ' · 共 ' + cur.list.length + ' 题</h3>';
-  groupByType(cur.list).forEach(function(g){
-    html += '<div class="sheet-t">' + esc(g.name) + ' · ' + g.items.length + ' 题</div><div class="qgrid">';
-    g.items.forEach(function(q){
-      var i = cur.list.indexOf(q);
-      var r = state.q[q.id], cls = "";
-      if(r && r.lastCorrect===1) cls += " ok";
-      else if(r && r.lastCorrect===0) cls += " bad";
-      if(r && r.flag) cls += " fl";
-      if(r && r.star) cls += " st";
-      if(i===cur.i) cls += " cur";
-      html += '<button class="' + cls + '" data-i="' + i + '">' + (q.no ? q.no : (i+1)) + '</button>';
+function openAnswerEditor(){
+  var q = cur.list[cur.i];
+  if(!q) return;
+  var sel = q.answer.slice();
+  var need = (q.type === "multi") ? "至少选 2 个" : (q.type === "single" || q.type === "judge" ? "只能选 1 个" : "至少选 1 个");
+  var mask = document.createElement("div");
+  mask.className = "sheet";
+  var btns = q.keys.map(function(k){
+    return '<button class="ansopt' + (sel.indexOf(k)>=0 ? ' sel' : '') + '" data-k="' + k + '">' +
+           '<b>' + k + '</b><span>' + esc(q.options[k]) + '</span></button>';
+  }).join("");
+  mask.innerHTML = '<div class="inner"><h3>修改本题答案</h3>' +
+    '<div class="muted" style="margin-bottom:10px">' + esc(q.stem) + '<br><span style="color:var(--accent);font-weight:600">当前答案：' +
+    q.answer.join("") + '（' + typeName(q) + '，' + need + '）</span></div>' +
+    '<div class="anspick">' + btns + '</div>' +
+    '<div class="muted" id="ansPickHint" style="margin-top:8px;font-size:12px"></div>' +
+    '<div class="row" style="margin-top:12px">' +
+    '<button class="btn ghost" style="flex:1" id="ansCancel">取消</button>' +
+    '<button class="btn primary" style="flex:2" id="ansSave">保存新答案</button></div></div>';
+  document.body.appendChild(mask);
+
+  function valid(){
+    if(q.type === "multi") return sel.length >= 2;
+    if(q.type === "single" || q.type === "judge") return sel.length === 1;
+    return sel.length >= 1;
+  }
+  function refresh(){
+    Array.prototype.forEach.call(mask.querySelectorAll(".ansopt"), function(b){
+      b.classList.toggle("sel", sel.indexOf(b.getAttribute("data-k")) >= 0);
     });
-    html += '</div>';
+    var h = mask.querySelector("#ansPickHint");
+    h.textContent = "已选：" + (sel.slice().sort().join("") || "（无）") + "　需" + need + "，选项字母按 A–" + q.keys[q.keys.length-1] + "。";
+    mask.querySelector("#ansSave").disabled = !valid();
+  }
+  mask.addEventListener("click", function(e){
+    if(e.target === mask){ mask.remove(); return; }
+    var b = e.target.closest(".ansopt");
+    if(b){
+      var k = b.getAttribute("data-k");
+      var at = sel.indexOf(k);
+      if(at >= 0) sel.splice(at, 1); else sel.push(k);
+      refresh();
+      return;
+    }
+    if(e.target.id === "ansCancel"){ mask.remove(); return; }
+    if(e.target.id === "ansSave"){
+      if(!valid()) return;
+      var ans = sel.slice().sort();
+      var raw = banks[curId];
+      if(raw && Array.isArray(raw.questions)){
+        for(var i=0;i<raw.questions.length;i++){
+          if(String(raw.questions[i].id) === q.id){ raw.questions[i].answer = ans; break; }
+        }
+        saveBanks();
+      }
+      q.answer = ans;
+      var sv = sOf(q.id);
+      if(sv.answered){
+        sv.ok = isCorrect(q, sv.picked) ? 1 : 0;
+      }
+      regradeRec(q);
+      mask.remove();
+      renderQ();
+      refreshHomeStats();
+      sndTap();
+      return;
+    }
+  });
+  refresh();
+}
+
+function openSheet(){
+  var chapters = BANK.chapters.map(function(c){ return { id:c.id, name:c.name }; });
+  if(cur.list.some(function(q){ return !q.ch || !CH[q.ch]; })) chapters.push({ id:null, name:"未分章" });
+  var blocks = chapters.map(function(c){
+    var items = c.id === null
+      ? cur.list.filter(function(q){ return !q.ch || !CH[q.ch]; })
+      : cur.list.filter(function(q){ return q.ch === c.id; });
+    return { name:c.name, items:items };
+  }).filter(function(b){ return b.items.length; });
+  var multiCh = blocks.length > 1;
+
+  var html = '<h3>' + esc(cur.title) + ' · 共 ' + cur.list.length + ' 题</h3>';
+  blocks.forEach(function(b){
+    if(multiCh) html += '<div class="sheet-ch">' + esc(b.name) + ' · ' + b.items.length + ' 题</div>';
+    groupByType(b.items).forEach(function(g){
+      html += '<div class="sheet-t">' + (multiCh ? "" : esc(b.name) + " · ") + esc(g.name) + ' · ' + g.items.length + ' 题</div><div class="qgrid">';
+      g.items.forEach(function(q){
+        var i = cur.list.indexOf(q);
+        var r = state.q[q.id], cls = "";
+        if(r && r.lastCorrect===1) cls += " ok";
+        else if(r && r.lastCorrect===0) cls += " bad";
+        if(r && r.flag) cls += " fl";
+        if(r && r.star) cls += " st";
+        if(i===cur.i) cls += " cur";
+        html += '<button class="' + cls + '" data-i="' + i + '">' + (q.no ? q.no : (i+1)) + '</button>';
+      });
+      html += '</div>';
+    });
   });
   var mask = document.createElement("div");
   mask.className = "sheet";
@@ -1447,6 +1579,18 @@ function importBankFile(file){
 }
 
 /* ================= 自检 ================= */
+function exportBank(){
+  var raw = banks[curId];
+  if(!raw){ alert("当前题库不存在。"); return; }
+  var norm;
+  try { norm = normalizeBank(raw); } catch(e){ alert("这个题库读不出来：" + e.message); return; }
+  var spec = bankToSpecJson(norm);
+  spec.meta = spec.meta || {};
+  spec.meta.exportedAt = isoNow();
+  download("题库_" + ((spec.meta && spec.meta.id) || "bank") + "_" + stamp() + ".qbank.json",
+           JSON.stringify(spec, null, 1), "application/json");
+}
+
 function selfCheck(){
   var issues = validateBank(BANK), stat = {};
   QS.forEach(function(q){ stat[q.type] = (stat[q.type]||0)+1; });
@@ -1657,6 +1801,7 @@ function bind(){
     sv.picked = []; sv.answered = false; sv.ok = null;
     renderQ();
   });
+  $("#btnEditAns").addEventListener("click", openAnswerEditor);
   $("#btnFlag").addEventListener("click", function(){
     var q = cur.list[cur.i], r = getRec(q.id) || blankRec();
     setRec(q.id, { flag: r.flag ? 0 : 1 });
@@ -1726,6 +1871,8 @@ function bind(){
   var top2 = $("#btnSpecTop2"); if(top2) top2.addEventListener("click", showSpec);
 
   $("#btnCheck").addEventListener("click", selfCheck);
+  var eb = $("#btnExpBank");
+  if(eb) eb.addEventListener("click", exportBank);
   $("#btnReset").addEventListener("click", function(){
     if(!confirm("清空当前题库的所有记录和笔记？\n（建议先导出备份）")) return;
     if(!confirm("再确认一次：清空后无法撤销。")) return;

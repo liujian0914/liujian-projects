@@ -580,10 +580,11 @@ async function main() {
   ok("错题重做不清历史记录", recWrong.attempts === recBeforeWrong, recBeforeWrong + " -> " + recWrong.attempts);
 
   // 版本号显示
-  ok("版本号已注入页面", (await ev("document.querySelector('#appVer').textContent")).indexOf("v1.1.0") >= 0,
-     await ev("document.querySelector('#appVer').textContent"));
+  const appVerText = await ev("document.querySelector('#appVer').textContent");
+  ok("版本号已注入页面", /^v\d+\.\d+\.\d+（build \d+ · \d{4}-\d{2}-\d{2}）$/.test(appVerText.trim()) && appVerText.indexOf("v1.1.0") < 0,
+     appVerText);
   await ev("document.querySelector('#btnHome').click()"); await sleep(300);
-  ok("首页底部显示版本号", (await ev("document.querySelector('#topVer').textContent")).indexOf("v1.1.0") >= 0,
+  ok("首页底部显示版本号", (await ev("document.querySelector('#topVer').textContent")).indexOf(appVerText.trim()) >= 0,
      await ev("document.querySelector('#topVer').textContent"));
   await ev("document.querySelector('#btnHome').click()"); await sleep(400);
 
@@ -615,6 +616,25 @@ async function main() {
   ok("自检含不定项计数", chk.indexOf("不定项 2") >= 0, chk.slice(0, 170));
   await ev("document.querySelector('#btnHome').click()"); await sleep(250);
 
+  // ---------- 安卓返回键桥接：__appBack 逐级返回 ----------
+  async function back(){ return await ev("(window.__appBack && window.__appBack()) ? '1' : '0'"); }
+  await ev("document.querySelector('.bank[data-id=\"test-bank\"]').click()"); await sleep(400);
+  await ev("document.querySelector('#chList [data-ch=\"ch1\"]').click()"); await sleep(350);
+  await ev("document.querySelector('#btnSheet').click()"); await sleep(250);
+  ok("有弹层时返回先关弹层", (await back()) === "1" && (await ev("document.querySelectorAll('.sheet').length")) === 0 &&
+     (await ev("document.querySelector('#vQuiz').classList.contains('hide')")) === false);
+  ok("答题页返回落到题库首页", (await back()) === "1" &&
+     (await ev("document.querySelector('#vHome').classList.contains('hide')")) === false);
+  ok("题库首页返回落到题库列表", (await back()) === "1" &&
+     (await ev("document.querySelector('#vBanks').classList.contains('hide')")) === false);
+  ok("已在最顶层时返回键不拦截", (await back()) === "0");
+  await ev("document.querySelector('.bank[data-id=\"test-bank\"]').click()"); await sleep(400);
+  await ev("document.querySelector('#btnOverview').click()"); await sleep(400);
+  ok("总览页返回落到题库首页", (await back()) === "1" &&
+     (await ev("document.querySelector('#vHome').classList.contains('hide')")) === false);
+  await back(); await sleep(200);
+  ok("全库编辑后原记录仍在", (await ev("Object.keys(JSON.parse(localStorage.getItem('qbank.records.v2'))['test-bank']).length")) >= 1);
+
   // ---------- 规范 ----------
   ok("内置规范文本存在", (await ev("(document.querySelector('#specDoc')||{}).textContent.length")) > 3000);
   await ev("document.querySelector('#btnBankSpec').click()"); await sleep(400);
@@ -625,6 +645,45 @@ async function main() {
   const exSpec = await ev("(function(){var e=window.__lastExport||{};return {name:e.name||'',text:e.text||''}})()");
   ok("导出规范为 .md", /\.md$/.test(exSpec.name), exSpec.name);
   ok("规范含格式与自检要求", exSpec.text.indexOf("qbank") >= 0 && exSpec.text.indexOf("自检") >= 0);
+
+  // ---------- 目录按章分段 + 题型分组（新开一轮，全部 7 题跨两章） ----------
+  await ev("localStorage.setItem('qbank.records.v2','{}'); localStorage.removeItem('qbank.cur.v2');");
+  await send("Page.navigate", { url: URL }); await sleep(1200);
+  await ev("document.querySelector('.bank[data-id=\"test-bank\"]').click()"); await sleep(400);
+  await ev("document.querySelector('#btnContinue').click()"); await sleep(350);
+  await ev("document.querySelector('#btnSheet').click()"); await sleep(300);
+  ok("多章目录按章分段", (await ev("document.querySelectorAll('.sheet .sheet-ch').length")) >= 2,
+     await ev("document.querySelectorAll('.sheet .sheet-ch').length"));
+  ok("目录每章下有题型分组", (await ev("document.querySelectorAll('.sheet .sheet-t').length")) >= 1,
+     await ev("document.querySelectorAll('.sheet .sheet-t').length"));
+  ok("目录当前题高亮", (await ev("document.querySelectorAll('.sheet .qgrid button.cur').length")) === 1);
+  await ev("document.querySelector('.sheet').remove()"); await sleep(120);
+
+  // ---------- 修改本题答案（记下当前题目 id） ----------
+  ok("答题页有修改答案入口", (await ev("!!document.querySelector('#btnEditAns')")) === true);
+  const editQid = await ev("document.querySelector('#vQuiz').getAttribute('data-qid')");
+  ok("当前题 id 可取到", typeof editQid === "string" && editQid.length > 0, String(editQid));
+  const ansOf = (qid) => "JSON.parse(localStorage.getItem('qbank.banks.v2'))['test-bank'].questions.find(function(q){return q.id==='" + qid + "'}).answer.join('')";
+  const beforeAns = await ev(ansOf(editQid));
+  await ev("document.querySelector('#btnEditAns').click()"); await sleep(300);
+  ok("修改答案弹层打开", (await ev("!!document.querySelector('.anspick')")) === true);
+  ok("弹层带上当前答案", (await ev("document.querySelector('.sheet .inner').innerText")).indexOf("当前答案") >= 0);
+  await ev("document.querySelector('#ansCancel').click()"); await sleep(200);
+  ok("取消修改不改答案", (await ev(ansOf(editQid))) === beforeAns, (await ev(ansOf(editQid))) + " vs " + beforeAns);
+  await ev("document.querySelector('#btnEditAns').click()"); await sleep(250);
+  ok("弹层预选当前答案", (await ev("document.querySelectorAll('.ansopt.sel').length")) === 1);
+  await ev("Array.from(document.querySelectorAll('.ansopt')).find(function(b){return b.getAttribute('data-k')==='C'}).click()"); await sleep(150);
+  ok("单选多选两项后不能保存", (await ev("document.querySelector('#ansSave').disabled")) === true);
+  await ev("Array.from(document.querySelectorAll('.ansopt')).find(function(b){return b.getAttribute('data-k')==='B'}).click()"); await sleep(150);
+  ok("单选只留一项可保存", (await ev("document.querySelector('#ansSave').disabled")) === false);
+  await ev("Array.from(document.querySelectorAll('.ansopt')).find(function(b){return b.getAttribute('data-k')==='C'}).click()"); await sleep(150);
+  ok("单选取空后又不能保存", (await ev("document.querySelector('#ansSave').disabled")) === true);
+  await ev("Array.from(document.querySelectorAll('.ansopt')).find(function(b){return b.getAttribute('data-k')==='C'}).click()"); await sleep(150);
+  ok("最终单选一项可保存", (await ev("document.querySelector('#ansSave').disabled")) === false);
+  await ev("document.querySelector('#ansSave').click()"); await sleep(350);
+  ok("答案已保存进题库", (await ev(ansOf(editQid))) === "C", (await ev(ansOf(editQid))));
+  await send("Page.navigate", { url: URL }); await sleep(1200);
+  ok("改完重开后答案仍在", (await ev(ansOf(editQid))) === "C", (await ev(ansOf(editQid))));
 
   console.log("\n===== 汇总 =====");
   const bad = res.filter((x) => !x[1]);

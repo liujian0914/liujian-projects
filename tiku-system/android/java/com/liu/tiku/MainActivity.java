@@ -138,12 +138,18 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK && web != null && web.canGoBack()) {
-            web.goBack();
-            return true;
-        }
-        return super.onKeyDown(keyCode, event);
+    public void onBackPressed() {
+        // 先问网页能不能退回上一级（弹层 / 答题页 / 总览 / 自检 → 题库首页 → 题库列表），
+        // 网页说退不动了（false）才真正退出 App。
+        if (web == null) { super.onBackPressed(); return; }
+        web.evaluateJavascript("(window.__appBack && window.__appBack()) ? '1' : '0'", new ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String value) {
+                if (value == null || value.indexOf("1") < 0) {
+                    MainActivity.super.onBackPressed();
+                }
+            }
+        });
     }
 
     /** 暴露给网页的桥：把导出的文件写进系统「下载/题库刷题」 */
